@@ -12,6 +12,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Escolher o codigo mais recente
+        run: |
+          best=""
+          bt=0
+          for f in ps4-main*.c; do
+            [ -f "$f" ] || continue
+            t=$(git log -1 --format=%ct -- "$f")
+            t=${t:-0}
+            if [ "$t" -ge "$bt" ]; then
+              bt=$t
+              best="$f"
+            fi
+          done
+          echo "Usando: $best"
+          cp "$best" ps4-source.c
 
       - name: Baixar o exemplo base do OpenOrbis
         run: git clone --depth 1 --branch v0.5.1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-toolchain
@@ -20,8 +38,8 @@ jobs:
         run: |
           cat > ps4-build.sh <<'EOS'
           set -ex
-          if [ ! -f /workspace/ps4-main.c ]; then
-            echo "ERRO: o arquivo ps4-main.c nao esta na raiz do repositorio"
+          if [ ! -f /workspace/ps4-source.c ]; then
+            echo "ERRO: nao achei o arquivo ps4-main.c na raiz do repositorio"
             ls -la /workspace
             exit 1
           fi
@@ -38,7 +56,7 @@ jobs:
           fi
           SRCDIR=$(dirname "$SRCFILE")
           find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
-          cp /workspace/ps4-main.c "$SRCFILE"
+          cp /workspace/ps4-source.c "$SRCFILE"
           make
           GP4=$(find . -name '*.gp4' | head -n 1)
           echo "GP4: $GP4"
@@ -72,3 +90,4 @@ jobs:
           tag_name: ps4-${{ github.run_number }}
           name: Fast PS4 (PKG de teste) - versão ${{ github.run_number }}
           files: out/FastPS4-teste.pkg
+
