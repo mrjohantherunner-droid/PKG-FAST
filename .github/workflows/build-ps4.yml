@@ -1,74 +1,89 @@
-name: Build PS4 PKG
+/*
+ * Fast PS4 - etapa 1 (teste)
+ * Abre um servidor HTTP simples na porta 9090. Para testar, abra no navegador
+ * do celular: http://IP-DO-PS4:9090
+ */
+#include <stdint.h>
+#include <sys/types.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/socket.h>
 
-on:
-  workflow_dispatch:
-  push:
+#define PORTA 9090
+#define FB_SOL_SOCKET 0xffff
+#define FB_SO_REUSEADDR 0x0004
 
-permissions:
-  contents: write
+static const char PAGINA[] =
+    "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    "<title>Fast PS4</title><style>"
+    "body{margin:0;min-height:100vh;display:flex;flex-direction:column;"
+    "align-items:center;justify-content:center;background:#0E1330;color:#F2F4FF;"
+    "font-family:sans-serif;text-align:center;padding:24px}"
+    "h1{font-size:2.4rem;margin:12px 0 4px}"
+    "p{color:#99A3D1;margin:4px 0}"
+    ".raio{font-size:4rem;color:#FFC933}"
+    ".ok{color:#3DDC97;font-weight:bold;margin-top:18px}"
+    "</style></head><body>"
+    "<div class=\"raio\">&#9889;</div><h1>Fast PS4</h1>"
+    "<p>O servidor est&aacute; ativo no seu PS4.</p>"
+    "<p class=\"ok\">Conex&atilde;o funcionando (porta 9090)</p>"
+    "</body></html>";
 
-jobs:
-  ps4:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+static const char PING[] = "{\"app\":\"Fast PS4\",\"ok\":true}";
 
-      - name: Baixar o exemplo base do OpenOrbis
-        run: git clone --depth 1 --branch v0.5.1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-toolchain
+static void responder(int c, const char *tipo, const char *corpo) {
+    char cab[256];
+    int n = snprintf(cab, sizeof(cab),
+        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+        "Connection: close\r\n\r\n", tipo, (int)strlen(corpo));
+    if (n > 0) write(c, cab, (size_t)n);
+    write(c, corpo, strlen(corpo));
+}
 
-      - name: Criar o script de compilação
-        run: |
-          cat > ps4-build.sh <<'EOS'
-          set -ex
-          if [ ! -f /workspace/ps4-main.c ]; then
-            echo "ERRO: o arquivo ps4-main.c nao esta na raiz do repositorio"
-            ls -la /workspace
-            exit 1
-          fi
-          SAMPLE=/workspace/oo-toolchain/samples/hello_world
-          rm -rf /tmp/hello_world
-          cp -r "$SAMPLE" /tmp/hello_world
-          cd /tmp/hello_world
-          find . -type f | head -n 60
-          SRCFILE=$(find . -type f \( -name '*.c' -o -name '*.cpp' \) | head -n 1)
-          echo "Arquivo de codigo base: $SRCFILE"
-          if [ -z "$SRCFILE" ]; then
-            echo "ERRO: nenhum arquivo de codigo no exemplo"
-            exit 1
-          fi
-          SRCDIR=$(dirname "$SRCFILE")
-          find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
-          cp /workspace/ps4-main.c "$SRCFILE"
-          make
-          GP4=$(find . -name '*.gp4' | head -n 1)
-          echo "GP4: $GP4"
-          if [ -n "$GP4" ]; then
-            PkgTool.Core pkg_build "$GP4" .
-          fi
-          find . -name '*.pkg'
-          PKG=$(find . -name '*.pkg' | head -n 1)
-          if [ -z "$PKG" ]; then
-            echo "ERRO: nenhum arquivo .pkg foi gerado"
-            exit 1
-          fi
-          mkdir -p /workspace/out
-          cp "$PKG" /workspace/out/FastPS4-teste.pkg
-          EOS
+int main(void) {
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    if (srv < 0) {
+        printf("[FastPS4] falha ao criar socket\n");
+        for (;;) sleep(5);
+    }
 
-      - name: Compilar com o OpenOrbis
-        run: |
-          docker run --rm --user root -v "$PWD":/workspace -w /workspace \
-            openorbisofficial/toolchain:latest bash /workspace/ps4-build.sh
+    int sim = 1;
+    setsockopt(srv, FB_SOL_SOCKET, FB_SO_REUSEADDR, &sim, sizeof(sim));
 
-      - name: Guardar o PKG
-        uses: actions/upload-artifact@v4
-        with:
-          name: FastPS4-PKG
-          path: out/FastPS4-teste.pkg
+    /* sockaddr_in no formato FreeBSD: [0]=tamanho [1]=familia [2..3]=porta [4..7]=IP */
+    unsigned char addr[16];
+    memset(addr, 0, sizeof(addr));
+    addr[0] = 16;
+    addr[1] = 2; /* AF_INET */
+    addr[2] = (unsigned char)((PORTA >> 8) & 0xff);
+    addr[3] = (unsigned char)(PORTA & 0xff);
 
-      - name: Publicar o PKG para baixar
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ps4-${{ github.run_number }}
-          name: Fast PS4 (PKG de teste) - versão ${{ github.run_number }}
-          files: out/FastPS4-teste.pkg
+    if (bind(srv, (struct sockaddr *)addr, 16) < 0) {
+        printf("[FastPS4] falha no bind\n");
+        for (;;) sleep(5);
+    }
+    listen(srv, 8);
+    printf("[FastPS4] servidor ativo na porta %d\n", PORTA);
+
+    for (;;) {
+        int c = accept(srv, NULL, NULL);
+        if (c < 0) {
+            sleep(1);
+            continue;
+        }
+        char req[1024];
+        ssize_t n = read(c, req, sizeof(req) - 1);
+        if (n > 0) {
+            req[n] = 0;
+            if (strncmp(req, "GET /ping", 9) == 0) {
+                responder(c, "application/json", PING);
+            } else {
+                responder(c, "text/html; charset=utf-8", PAGINA);
+            }
+        }
+        close(c);
+    }
+    return 0;
+}
