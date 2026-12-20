@@ -10,7 +10,7 @@
 #include <unistd.h>
 #include <sys/socket.h>
 
-#define PORTA 9090
+#define PORTA 8765
 #define FB_SOL_SOCKET 0xffff
 #define FB_SO_REUSEADDR 0x0004
 
