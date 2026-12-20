@@ -20,16 +20,25 @@ jobs:
         run: |
           cat > ps4-build.sh <<'EOS'
           set -ex
-          echo "Toolchain: $OO_PS4_TOOLCHAIN"
+          if [ ! -f /workspace/ps4-main.c ]; then
+            echo "ERRO: o arquivo ps4-main.c nao esta na raiz do repositorio"
+            ls -la /workspace
+            exit 1
+          fi
           SAMPLE=/workspace/oo-toolchain/samples/hello_world
-          ls -la "$SAMPLE"
           rm -rf /tmp/fastps4
           cp -r "$SAMPLE" /tmp/fastps4
           cd /tmp/fastps4
-          ls -R | head -n 80
-          MAIN=$(find . -name main.c | head -n 1)
-          echo "Substituindo: $MAIN"
-          cp /workspace/ps4-main.c "$MAIN"
+          find . -type f | head -n 60
+          SRCFILE=$(find . -type f \( -name '*.c' -o -name '*.cpp' \) | head -n 1)
+          echo "Arquivo de codigo base: $SRCFILE"
+          if [ -z "$SRCFILE" ]; then
+            echo "ERRO: nenhum arquivo de codigo no exemplo"
+            exit 1
+          fi
+          SRCDIR=$(dirname "$SRCFILE")
+          find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
+          cp /workspace/ps4-main.c "$SRCFILE"
           make
           PkgTool.Core pkg_build pkg/pkg.gp4 .
           ls -la
