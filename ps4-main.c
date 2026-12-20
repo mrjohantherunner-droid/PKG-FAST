@@ -1,5 +1,5 @@
 /*
- * Fast PS4 - etapa 2: pareamento por codigo de 4 digitos e recebimento de arquivos.
+ * Fast PS4 - etapa 3: pareamento por codigo, recebimento de arquivos e navegacao de pastas.
  * Servidor HTTP na porta 8765. Os avisos aparecem como notificacao na tela do PS4.
  */
 #include <stdint.h>
@@ -24,6 +24,8 @@
 #define SO_REUSO 2
 #define SO_ENVIO_TEMPO 21
 #define SO_RECEB_TEMPO 20
+#define SO_ENVBUF 7
+#define SO_RECBUF 8
 #define F_ESCRITA 1
 #define F_CRIAR 0100
 static void avisar(const char *texto) { printf("[AVISO] %s\n", texto); fflush(stdout); }
@@ -39,6 +41,8 @@ static void preparar_endereco(unsigned char *a, int porta) {
 #define SO_REUSO 0x0004
 #define SO_ENVIO_TEMPO 0x1005
 #define SO_RECEB_TEMPO 0x1006
+#define SO_ENVBUF 0x1001
+#define SO_RECBUF 0x1002
 #define F_ESCRITA 0x0001
 #define F_CRIAR 0x0200
 #ifdef __cplusplus
@@ -368,6 +372,90 @@ static Envio *achar_envio(const char *id) {
     return 0;
 }
 
+/* ------------------------------------------------------------ pastas */
+
+#define MAX_ENTRADAS 1500
+
+typedef struct {
+    char nome[256];
+    int dir;
+} Entrada;
+
+static Entrada entradas[MAX_ENTRADAS];
+
+#ifdef TESTE_LINUX
+#include <dirent.h>
+static int listar(const char *caminho, int *total) {
+    DIR *d = opendir(caminho);
+    if (!d) return 0;
+    struct dirent *de;
+    int n = 0;
+    while ((de = readdir(d)) != 0 && n < MAX_ENTRADAS) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        snprintf(entradas[n].nome, sizeof(entradas[n].nome), "%s", de->d_name);
+        entradas[n].dir = de->d_type == DT_DIR;
+        n++;
+    }
+    closedir(d);
+    *total = n;
+    return 1;
+}
+#else
+/* funcao de listar pastas do PS4 (FreeBSD): nome real do simbolo na libkernel */
+int fp_getdents(int fd, char *buf, int nbytes) __asm__("getdents");
+
+static char bloco_pasta[16384];
+
+static int listar(const char *caminho, int *total) {
+    int fd = open(caminho, 0, 0);
+    if (fd < 0) return 0;
+    int n = 0;
+    for (;;) {
+        int lido = fp_getdents(fd, bloco_pasta, (int)sizeof(bloco_pasta));
+        if (lido <= 0) break;
+        int pos = 0;
+        while (pos < lido && n < MAX_ENTRADAS) {
+            /* struct dirent do FreeBSD: [0..3]=inode [4..5]=tamanho [6]=tipo [7]=tamanho do nome [8..]=nome */
+            unsigned int inode = *(unsigned int *)(bloco_pasta + pos);
+            unsigned int reclen = *(unsigned short *)(bloco_pasta + pos + 4);
+            unsigned int tipo = *(unsigned char *)(bloco_pasta + pos + 6);
+            unsigned int namlen = *(unsigned char *)(bloco_pasta + pos + 7);
+            const char *nome = bloco_pasta + pos + 8;
+            if (reclen == 0) break;
+            int ponto = (namlen == 1 && nome[0] == '.') || (namlen == 2 && nome[0] == '.' && nome[1] == '.');
+            if (inode != 0 && !ponto) {
+                unsigned int l = namlen < 255 ? namlen : 255;
+                memcpy(entradas[n].nome, nome, l);
+                entradas[n].nome[l] = 0;
+                entradas[n].dir = (tipo == 4);
+                n++;
+            }
+            pos += (int)reclen;
+        }
+    }
+    close(fd);
+    *total = n;
+    return 1;
+}
+#endif
+
+static int anexar_json(char *dest, size_t max, const char *src) {
+    size_t i = 0;
+    for (; *src && i + 8 < max; src++) {
+        unsigned char ch = (unsigned char)*src;
+        if (ch == '"' || ch == '\\') {
+            dest[i++] = '\\';
+            dest[i++] = (char)ch;
+        } else if (ch < 0x20) {
+            i += (size_t)snprintf(dest + i, max - i, "\\u%04x", (unsigned int)ch);
+        } else {
+            dest[i++] = (char)ch;
+        }
+    }
+    dest[i] = 0;
+    return (int)i;
+}
+
 /* ------------------------------------------------------------ rotas */
 
 static int autorizado(void) {
@@ -551,6 +639,65 @@ static void rota_upload_finish(int c) {
     enviar_json(c, 200, "{\"ok\":true}");
 }
 
+static void rota_list(int c) {
+    char caminho[520];
+    caminho[0] = 0;
+    json_texto((const char *)g_corpo, "path", caminho, sizeof(caminho));
+    if (caminho[0] != '/' || !caminho_seguro(caminho)) {
+        enviar_json(c, 400, "{\"error\":\"caminho invalido\"}");
+        return;
+    }
+    int total = 0;
+    if (!listar(caminho, &total)) {
+        enviar_json(c, 404, "{\"error\":\"nao foi possivel abrir a pasta\"}");
+        return;
+    }
+    size_t max = sizeof(resp);
+    int pos = snprintf(resp, max, "{\"path\":\"");
+    pos += anexar_json(resp + pos, max - (size_t)pos, caminho);
+    pos += snprintf(resp + pos, max - (size_t)pos, "\",\"entries\":[");
+    int truncado = 0;
+    for (int i = 0; i < total; i++) {
+        if ((size_t)pos + 700 > max) {
+            truncado = 1;
+            break;
+        }
+        pos += snprintf(resp + pos, max - (size_t)pos, "%s{\"n\":\"", i ? "," : "");
+        pos += anexar_json(resp + pos, max - (size_t)pos, entradas[i].nome);
+        pos += snprintf(resp + pos, max - (size_t)pos, "\",\"d\":%d}", entradas[i].dir ? 1 : 0);
+    }
+    snprintf(resp + pos, max - (size_t)pos, "],\"truncated\":%s}", truncado ? "true" : "false");
+    enviar_json(c, 200, resp);
+}
+
+static void rota_mkdir(int c) {
+    char caminho[520];
+    caminho[0] = 0;
+    json_texto((const char *)g_corpo, "path", caminho, sizeof(caminho));
+    if (caminho[0] != '/' || !caminho_seguro(caminho) || strlen(caminho) > 500) {
+        enviar_json(c, 400, "{\"error\":\"caminho invalido\"}");
+        return;
+    }
+    criar_pastas(caminho);
+    int fd = open(caminho, 0, 0);
+    if (fd < 0) {
+        enviar_json(c, 500, "{\"error\":\"nao foi possivel criar a pasta\"}");
+        return;
+    }
+    close(fd);
+    enviar_json(c, 200, "{\"ok\":true}");
+}
+
+static void ajustar_buffers(int s) {
+    int tamanhos[3] = {1048576, 524288, 262144};
+    for (int k = 0; k < 3; k++) {
+        if (setsockopt(s, SO_NIVEL, SO_RECBUF, &tamanhos[k], sizeof(int)) == 0) break;
+    }
+    for (int k = 0; k < 3; k++) {
+        if (setsockopt(s, SO_NIVEL, SO_ENVBUF, &tamanhos[k], sizeof(int)) == 0) break;
+    }
+}
+
 static const char PAGINA[] =
     "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">"
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -598,6 +745,12 @@ static void tratar(int c) {
     } else if (post && rota(caminho, "/upload/finish")) {
         if (!autorizado()) enviar_json(c, 403, "{\"error\":\"nao autorizado\"}");
         else rota_upload_finish(c);
+    } else if (post && rota(caminho, "/list")) {
+        if (!autorizado()) enviar_json(c, 403, "{\"error\":\"nao autorizado\"}");
+        else rota_list(c);
+    } else if (post && rota(caminho, "/mkdir")) {
+        if (!autorizado()) enviar_json(c, 403, "{\"error\":\"nao autorizado\"}");
+        else rota_mkdir(c);
     } else if (rota(caminho, "/ping")) {
         enviar_json(c, 200, "{\"app\":\"Fast PS4\",\"ok\":true}");
     } else {
@@ -617,6 +770,7 @@ int main(void) {
     }
     int sim = 1;
     setsockopt(srv, SO_NIVEL, SO_REUSO, &sim, sizeof(sim));
+    ajustar_buffers(srv);
 
     unsigned char addr[16];
     preparar_endereco(addr, PORTA);
@@ -646,6 +800,7 @@ int main(void) {
         tv.tv_usec = 0;
         setsockopt(c, SO_NIVEL, SO_RECEB_TEMPO, &tv, sizeof(tv));
         setsockopt(c, SO_NIVEL, SO_ENVIO_TEMPO, &tv, sizeof(tv));
+        ajustar_buffers(c);
         tratar(c);
         close(c);
     }
