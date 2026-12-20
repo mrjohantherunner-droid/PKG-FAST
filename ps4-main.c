@@ -2,10 +2,9 @@
  * Fast PS4 - etapa 1 (teste)
  * Abre um servidor HTTP simples na porta 9090. Para testar, abra no navegador
  * do celular: http://IP-DO-PS4:9090
- *
- * Os valores de endereco/opcoes usam o formato do FreeBSD (que e o do PS4),
- * montados byte a byte para nao depender dos cabecalhos da biblioteca.
  */
+#include <stdint.h>
+#include <sys/types.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
