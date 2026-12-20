@@ -57,7 +57,11 @@ jobs:
           SRCDIR=$(dirname "$SRCFILE")
           find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
           cp /workspace/ps4-source.c "$SRCFILE"
-          make
+          if ! make; then
+            echo "Primeira compilacao falhou; tentando o outro nome da funcao de listar pastas"
+            sed -i 's/__asm__("getdents")/__asm__("sceKernelGetdents")/' "$SRCFILE"
+            make
+          fi
           GP4=$(find . -name '*.gp4' | head -n 1)
           echo "GP4: $GP4"
           if [ -n "$GP4" ]; then
@@ -90,4 +94,5 @@ jobs:
           tag_name: ps4-${{ github.run_number }}
           name: Fast PS4 (PKG de teste) - versão ${{ github.run_number }}
           files: out/FastPS4-teste.pkg
+
 
