@@ -1,0 +1,57 @@
+name: Build PS4 PKG
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  ps4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baixar o exemplo base do OpenOrbis
+        run: git clone --depth 1 --branch v0.5.1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-toolchain
+
+      - name: Criar o script de compilação
+        run: |
+          cat > ps4-build.sh <<'EOS'
+          set -ex
+          echo "Toolchain: $OO_PS4_TOOLCHAIN"
+          SAMPLE=/workspace/oo-toolchain/samples/hello_world
+          ls -la "$SAMPLE"
+          rm -rf /tmp/fastps4
+          cp -r "$SAMPLE" /tmp/fastps4
+          cd /tmp/fastps4
+          ls -R | head -n 80
+          MAIN=$(find . -name main.c | head -n 1)
+          echo "Substituindo: $MAIN"
+          cp /workspace/ps4-main.c "$MAIN"
+          make
+          PkgTool.Core pkg_build pkg/pkg.gp4 .
+          ls -la
+          mkdir -p /workspace/out
+          PKG=$(ls *.pkg | head -n 1)
+          cp "$PKG" /workspace/out/FastPS4-teste.pkg
+          EOS
+
+      - name: Compilar com o OpenOrbis
+        run: |
+          docker run --rm --user root -v "$PWD":/workspace -w /workspace \
+            openorbisofficial/toolchain:latest bash /workspace/ps4-build.sh
+
+      - name: Guardar o PKG
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastPS4-PKG
+          path: out/FastPS4-teste.pkg
+
+      - name: Publicar o PKG para baixar
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ps4-${{ github.run_number }}
+          name: Fast PS4 (PKG de teste) - versão ${{ github.run_number }}
+          files: out/FastPS4-teste.pkg
