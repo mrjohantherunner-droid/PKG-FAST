@@ -26,9 +26,9 @@ jobs:
             exit 1
           fi
           SAMPLE=/workspace/oo-toolchain/samples/hello_world
-          rm -rf /tmp/fastps4
-          cp -r "$SAMPLE" /tmp/fastps4
-          cd /tmp/fastps4
+          rm -rf /tmp/hello_world
+          cp -r "$SAMPLE" /tmp/hello_world
+          cd /tmp/hello_world
           find . -type f | head -n 60
           SRCFILE=$(find . -type f \( -name '*.c' -o -name '*.cpp' \) | head -n 1)
           echo "Arquivo de codigo base: $SRCFILE"
@@ -40,10 +40,18 @@ jobs:
           find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
           cp /workspace/ps4-main.c "$SRCFILE"
           make
-          PkgTool.Core pkg_build pkg/pkg.gp4 .
-          ls -la
+          GP4=$(find . -name '*.gp4' | head -n 1)
+          echo "GP4: $GP4"
+          if [ -n "$GP4" ]; then
+            PkgTool.Core pkg_build "$GP4" .
+          fi
+          find . -name '*.pkg'
+          PKG=$(find . -name '*.pkg' | head -n 1)
+          if [ -z "$PKG" ]; then
+            echo "ERRO: nenhum arquivo .pkg foi gerado"
+            exit 1
+          fi
           mkdir -p /workspace/out
-          PKG=$(ls *.pkg | head -n 1)
           cp "$PKG" /workspace/out/FastPS4-teste.pkg
           EOS
 
