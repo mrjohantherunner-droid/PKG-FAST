@@ -30,6 +30,21 @@ jobs:
           done
           echo "Usando: $best"
           cp "$best" ps4-source.c
+          bi=""
+          bt2=0
+          for f in icon0*.png; do
+            [ -f "$f" ] || continue
+            t=$(git log -1 --format=%ct -- "$f")
+            t=${t:-0}
+            if [ "$t" -ge "$bt2" ]; then
+              bt2=$t
+              bi="$f"
+            fi
+          done
+          if [ -n "$bi" ]; then
+            echo "Icone: $bi"
+            cp "$bi" ps4-icon.png
+          fi
 
       - name: Baixar o exemplo base do OpenOrbis
         run: git clone --depth 1 --branch v0.5.1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-toolchain
@@ -57,6 +72,11 @@ jobs:
           SRCDIR=$(dirname "$SRCFILE")
           find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
           cp /workspace/ps4-source.c "$SRCFILE"
+          if [ -f /workspace/ps4-icon.png ]; then
+            cp /workspace/ps4-icon.png pkg/sce_sys/icon0.png
+            echo "icone trocado"
+          fi
+          PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "Fast PS4" || echo "aviso: nao consegui trocar o titulo"
           if ! make; then
             echo "Primeira compilacao falhou; tentando o outro nome da funcao de listar pastas"
             sed -i 's/__asm__("getdents")/__asm__("sceKernelGetdents")/' "$SRCFILE"
