@@ -751,6 +751,9 @@ static void tratar(int c) {
     } else if (post && rota(caminho, "/mkdir")) {
         if (!autorizado()) enviar_json(c, 403, "{\"error\":\"nao autorizado\"}");
         else rota_mkdir(c);
+    } else if ((put || post) && rota(caminho, "/speedtest")) {
+        if (!autorizado()) enviar_json(c, 403, "{\"error\":\"nao autorizado\"}");
+        else enviar_json(c, 200, "{\"ok\":true}");
     } else if (rota(caminho, "/ping")) {
         enviar_json(c, 200, "{\"app\":\"Fast PS4\",\"ok\":true}");
     } else {
