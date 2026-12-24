@@ -1,5 +1,5 @@
 /*
- * Fast PS4 - v0.11
+ * Fast PS4 - v0.12
  * Servidor HTTP na porta 8765 com varias conexoes de verdade ao mesmo tempo, pareamento por
  * codigo ou QR code, envio de arquivos com retomada, pastas e download em segundo plano (BGFT).
  * Os avisos aparecem como notificacao e na tela do app no PS4.
@@ -21,7 +21,7 @@
 #include <sys/stat.h>
 #include <sys/socket.h>
 
-#define VERSAO "0.11"
+#define VERSAO "0.12"
 #define API 2
 #define USAR_STATFS 1
 
@@ -1881,8 +1881,14 @@ static int espaco_livre(long long *livre, long long *total) {
 }
 #else
 #if USAR_STATFS
-/* statfs da libkernel (nome real do simbolo) */
-int fp_statfs(const char *caminho, void *dados) __asm__("statfs");
+/* _fstatfs da libkernel: espaco do disco onde esta a pasta aberta */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int fp_fstatfs(int fd, void *dados) __asm__("_fstatfs");
+#ifdef __cplusplus
+}
+#endif
 #endif
 static unsigned char dados_statfs[4096];
 
@@ -1892,7 +1898,10 @@ static int espaco_livre(long long *livre, long long *total) {
     memset(&antes, 0, sizeof(antes));
     int j = goldhen(GOLDHEN_JAILBREAK, &antes);
     memset(dados_statfs, 0, sizeof(dados_statfs));
-    int r = fp_statfs("/user", dados_statfs);
+    int fd = open("/user", 0, 0);
+    if (fd < 0) fd = open("/data", 0, 0);
+    int r = fd < 0 ? -1 : fp_fstatfs(fd, dados_statfs);
+    if (fd >= 0) close(fd);
     if (j == 0) goldhen(GOLDHEN_UNJAILBREAK, &antes);
     if (r != 0) return 0;
     /* struct statfs do FreeBSD 9: [16]=tamanho do bloco [32]=blocos [40]=livres [48]=livres p/ usuario */
