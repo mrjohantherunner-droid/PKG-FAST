@@ -77,10 +77,34 @@ jobs:
             echo "icone trocado"
           fi
           PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "Fast PS4" || echo "aviso: nao consegui trocar o titulo"
-          if ! make; then
-            echo "Primeira compilacao falhou; tentando o outro nome da funcao de listar pastas"
-            sed -i 's/__asm__("getdents")/__asm__("sceKernelGetdents")/' "$SRCFILE"
-            make
+          cp "$SRCFILE" /tmp/original.c
+          cp Makefile /tmp/Makefile.original
+          ok=0
+          # tenta primeiro com a tela (QR code) e com todas as funcoes; se algo faltar, tira so aquilo
+          for combo in "getdents 1 1" "getdents 0 1" "sceKernelGetdents 1 1" "sceKernelGetdents 0 1" "getdents 1 0" "getdents 0 0" "sceKernelGetdents 1 0" "sceKernelGetdents 0 0"; do
+            set -- $combo
+            cp /tmp/original.c "$SRCFILE"
+            cp /tmp/Makefile.original Makefile
+            if [ "$1" != "getdents" ]; then
+              sed -i 's/__asm__("getdents")/__asm__("sceKernelGetdents")/' "$SRCFILE"
+            fi
+            if [ "$2" = "0" ]; then
+              sed -i 's/#define USAR_STATFS 1/#define USAR_STATFS 0/' "$SRCFILE"
+            fi
+            if [ "$3" = "1" ]; then
+              sed -i -E 's/^(LIBS[[:space:]]*:=.*)$/\1 -lSceVideoOut/; s/-emit-obj/-emit-obj -DCOM_TELA=1/' Makefile
+              grep -q -- '-DCOM_TELA=1' Makefile || echo "aviso: o Makefile mudou; a tela pode ficar desligada"
+            fi
+            echo "Compilando com: listar=$1 espaco=$2 tela=$3"
+            if make; then
+              ok=1
+              echo "RESULTADO: listar=$1 espaco=$2 tela=$3"
+              break
+            fi
+          done
+          if [ "$ok" != "1" ]; then
+            echo "ERRO: nenhuma combinacao compilou"
+            exit 1
           fi
           GP4=$(find . -name '*.gp4' | head -n 1)
           echo "GP4: $GP4"
