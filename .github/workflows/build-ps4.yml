@@ -15,11 +15,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Escolher o codigo mais recente
+      - name: Abrir o fast-ps4-pkg.zip
         run: |
+          # usa o ZIP enviado por ultimo, mesmo que o celular tenha mudado o nome para "fast-ps4-pkg (1).zip"
           best=""
           bt=0
-          for f in ps4-main*.c; do
+          for f in fast-ps4-pkg*.zip; do
             [ -f "$f" ] || continue
             t=$(git log -1 --format=%ct -- "$f")
             t=${t:-0}
@@ -28,23 +29,20 @@ jobs:
               best="$f"
             fi
           done
+          if [ -z "$best" ]; then
+            echo "ERRO: envie o fast-ps4-pkg.zip para a pagina inicial do repositorio"
+            exit 1
+          fi
           echo "Usando: $best"
-          cp "$best" ps4-source.c
-          bi=""
-          bt2=0
-          for f in icon0*.png; do
-            [ -f "$f" ] || continue
-            t=$(git log -1 --format=%ct -- "$f")
-            t=${t:-0}
-            if [ "$t" -ge "$bt2" ]; then
-              bt2=$t
-              bi="$f"
+          mkdir -p ps4-projeto
+          unzip -q -o "$best" -d ps4-projeto
+          for f in ps4-main.c icon0.png pic0.png pic1.png; do
+            if [ ! -f "ps4-projeto/$f" ]; then
+              echo "ERRO: faltou $f dentro do ZIP"
+              exit 1
             fi
           done
-          if [ -n "$bi" ]; then
-            echo "Icone: $bi"
-            cp "$bi" ps4-icon.png
-          fi
+          grep '#define VERSAO' ps4-projeto/ps4-main.c
 
       - name: Baixar o exemplo base do OpenOrbis
         run: git clone --depth 1 --branch v0.5.1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git oo-toolchain
@@ -53,11 +51,7 @@ jobs:
         run: |
           cat > ps4-build.sh <<'EOS'
           set -ex
-          if [ ! -f /workspace/ps4-source.c ]; then
-            echo "ERRO: nao achei o arquivo ps4-main.c na raiz do repositorio"
-            ls -la /workspace
-            exit 1
-          fi
+          PROJ=/workspace/ps4-projeto
           SAMPLE=/workspace/oo-toolchain/samples/hello_world
           rm -rf /tmp/hello_world
           cp -r "$SAMPLE" /tmp/hello_world
@@ -71,17 +65,14 @@ jobs:
           fi
           SRCDIR=$(dirname "$SRCFILE")
           find "$SRCDIR" -maxdepth 1 -type f \( -name '*.c' -o -name '*.cpp' \) ! -samefile "$SRCFILE" -delete
-          cp /workspace/ps4-source.c "$SRCFILE"
-          if [ -f /workspace/ps4-icon.png ]; then
-            cp /workspace/ps4-icon.png pkg/sce_sys/icon0.png
-            echo "icone trocado"
-          fi
+          cp $PROJ/ps4-main.c "$SRCFILE"
+          cp $PROJ/icon0.png pkg/sce_sys/icon0.png
           PkgTool.Core sfo_setentry pkg/sce_sys/param.sfo TITLE --type Utf8 --maxsize 128 --value "Fast PS4" || echo "aviso: nao consegui trocar o titulo"
           cp "$SRCFILE" /tmp/original.c
           cp Makefile /tmp/Makefile.original
           ok=0
-          # tenta primeiro com a tela (QR code) e com todas as funcoes; se algo faltar, tira so aquilo
-          for combo in "getdents 1 1" "getdents 0 1" "sceKernelGetdents 1 1" "sceKernelGetdents 0 1" "getdents 1 0" "getdents 0 0" "sceKernelGetdents 1 0" "sceKernelGetdents 0 0"; do
+          # tela: 2 = tela e controle, 1 = so a tela, 0 = so avisos. Se algo faltar, tira so aquilo
+          for combo in "getdents 1 2" "getdents 0 2" "sceKernelGetdents 1 2" "sceKernelGetdents 0 2" "getdents 1 1" "getdents 0 1" "sceKernelGetdents 1 1" "sceKernelGetdents 0 1" "getdents 1 0" "getdents 0 0" "sceKernelGetdents 1 0" "sceKernelGetdents 0 0"; do
             set -- $combo
             cp /tmp/original.c "$SRCFILE"
             cp /tmp/Makefile.original Makefile
@@ -91,13 +82,18 @@ jobs:
             if [ "$2" = "0" ]; then
               sed -i 's/#define USAR_STATFS 1/#define USAR_STATFS 0/' "$SRCFILE"
             fi
-            if [ "$3" = "1" ]; then
+            if [ "$3" = "2" ]; then
+              sed -i -E 's/^(LIBS[[:space:]]*:=.*)$/\1 -lSceVideoOut -lScePad -lSceUserService -lSceSystemService/; s/-emit-obj/-emit-obj -DCOM_TELA=1 -DCOM_CONTROLE=1/' Makefile
+            elif [ "$3" = "1" ]; then
               sed -i -E 's/^(LIBS[[:space:]]*:=.*)$/\1 -lSceVideoOut/; s/-emit-obj/-emit-obj -DCOM_TELA=1/' Makefile
+            fi
+            if [ "$3" != "0" ]; then
               grep -q -- '-DCOM_TELA=1' Makefile || echo "aviso: o Makefile mudou; a tela pode ficar desligada"
             fi
             echo "Compilando com: listar=$1 espaco=$2 tela=$3"
             if make; then
               ok=1
+              tela=$3
               echo "RESULTADO: listar=$1 espaco=$2 tela=$3"
               break
             fi
@@ -108,6 +104,18 @@ jobs:
           fi
           GP4=$(find . -name '*.gp4' | head -n 1)
           echo "GP4: $GP4"
+          # fundo do menu (pic1) e imagem de abertura (pic0)
+          imagens="pic1"
+          # sem o controle o app nao sabe tirar a abertura da frente, entao ela fica de fora
+          if [ "$tela" = "2" ]; then imagens="pic0 pic1"; fi
+          for p in $imagens; do
+            cp $PROJ/$p.png "$(dirname "$GP4")/sce_sys/$p.png"
+            if ! grep -q "sce_sys/$p.png" "$GP4"; then
+              sed -i "s#^\(.*\)<file targ_path=\"sce_sys/icon0.png\".*#&\n\1<file targ_path=\"sce_sys/$p.png\" orig_path=\"sce_sys/$p.png\" />#" "$GP4"
+            fi
+            grep -q "sce_sys/$p.png" "$GP4" || echo "aviso: $p ficou de fora"
+          done
+          cat "$GP4"
           if [ -n "$GP4" ]; then
             PkgTool.Core pkg_build "$GP4" .
           fi
@@ -118,7 +126,7 @@ jobs:
             exit 1
           fi
           mkdir -p /workspace/out
-          cp "$PKG" /workspace/out/FastPS4-teste.pkg
+          cp "$PKG" /workspace/out/FastPS4.pkg
           EOS
 
       - name: Compilar com o OpenOrbis
@@ -130,13 +138,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: FastPS4-PKG
-          path: out/FastPS4-teste.pkg
+          path: out/FastPS4.pkg
 
       - name: Publicar o PKG para baixar
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ps4-${{ github.run_number }}
-          name: Fast PS4 (PKG de teste) - versão ${{ github.run_number }}
-          files: out/FastPS4-teste.pkg
-
-
+          name: Fast PS4 (PKG) - compilação ${{ github.run_number }}
+          files: out/FastPS4.pkg
